@@ -8,6 +8,8 @@ Multichain Discord bot that watches a list of tracked wallets in **real time** a
 - Runs on the **free Helius plan**: RPC calls are only spent when a wallet actually transacts (see the hourly `HEALTH` log line)
 - **EVM multichain (ETH / BASE / BSC)**: monitors any `0x...` wallet via Etherscan V2 (one API key for all chains)
 - **Alert dashboard** (Rick-style): `CA @you` + embed with FDV/MCap, 24h volume, 5m buys/sells, top holders, pump.fun curve %, dev, and quick links (DEX · AXI · PHO · GMGN · EXP · X)
+- **Self-learning scores**: every 30 min Poton re-reads its own alerts in Discord (last 7 days), measures how far each token went after the alert (GeckoTerminal 5m candles) and re-weights every trader's score vs the average alert (`learning` in `config.json`)
+- **`/stats`** (or `@Poton stats`): win rate (2x+), 1.5x/3x/5x/10x rates, avg/median peak, best/worst coins, WR by number of traders, best/worst traders with their score change
 - Configurable threshold, time window and cooldown in `config.json`
 - Tracked wallets in `wallets.json`: paste your tracker export as-is (`address`, `name`, `emoji`, alert flags); optional `score`. Wallets with every alert flag off are skipped (`skip_muted_wallets` in `config.json`)
 

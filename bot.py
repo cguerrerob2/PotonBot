@@ -17,6 +17,7 @@ from src.dexscreener import fetch_token_info, fetch_sol_price
 from src.solana_extras import get_top_holders, get_pump_info, summarize_holders
 from src.logutil import log as _log
 from src.traders import annotate_traders
+from src.learning import ScoreLearner
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SOL_RPC = "https://api.mainnet-beta.solana.com"
@@ -257,6 +258,12 @@ async def main():
     if not tasks:
         log("No active monitors. Check wallets.json.")
         sys.exit(1)
+
+    learn_cfg = cfg.get("learning", {})
+    if learn_cfg.get("enabled", True):
+        learner = ScoreLearner(bot, wallets, learn_cfg, os.path.join(BASE_DIR, "data", "learning.json"))
+        bot.stats_provider = learner.stats_embed
+        tasks.append(asyncio.create_task(learner.run()))
 
     log("Poton is watching. Ctrl+C to stop.")
     await asyncio.gather(*tasks)

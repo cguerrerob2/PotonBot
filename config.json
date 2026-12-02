@@ -37,5 +37,14 @@
     "wallets_per_cycle": 5,
     "txs_limit": 10
   },
-  "skip_muted_wallets": true
+  "skip_muted_wallets": true,
+  "learning": {
+    "enabled": true,
+    "window_days": 7,
+    "interval_minutes": 30,
+    "evals_per_cycle": 80,
+    "prior_alerts": 6,
+    "min_multiplier": 0.4,
+    "max_multiplier": 1.25
+  }
 }

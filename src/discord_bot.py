@@ -49,6 +49,8 @@ class PotonBot:
         self.ping_user_id = ping_user_id
         self._ready = asyncio.Event()
         self._channel = None
+        self.stats_provider = None  # () -> discord.Embed, set by the learner
+        self.tree = discord.app_commands.CommandTree(self.client)
 
         @self.client.event
         async def on_ready():
@@ -59,12 +61,36 @@ class PotonBot:
                 pass
             self._ready.set()
 
+        @self.tree.command(name="stats", description="Poton performance: win rate, best/worst coins, best/worst traders")
+        async def stats_cmd(interaction: discord.Interaction):
+            await interaction.response.send_message(embed=self._stats_embed())
+
+        @self.client.event
+        async def on_message(message: discord.Message):
+            # fallback without the slash command: "@Poton stats" (mentions carry content without privileged intents)
+            if message.author.bot or self.client.user not in message.mentions:
+                return
+            if "stats" in (message.content or "").lower():
+                await message.reply(embed=self._stats_embed(), mention_author=False)
+
+    def _stats_embed(self) -> discord.Embed:
+        if not self.stats_provider:
+            return discord.Embed(description="Stats are off (learning disabled in config.json).")
+        return self.stats_provider()
+
     async def start(self):
         task = asyncio.create_task(self.client.start(self.token))
         await self._ready.wait()
         self._channel = self.client.get_channel(self.channel_id)
         if self._channel is None:
             self._channel = await self.client.fetch_channel(self.channel_id)
+        try:  # guild-scoped sync shows /stats instantly (global sync can take up to an hour)
+            guild = discord.Object(id=self._channel.guild.id)
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+            log("DISCORD", "/stats command registered")
+        except Exception as e:
+            log("DISCORD", f"Could not register /stats ({e}); use '@Poton stats' instead")
         return task
 
     async def send_startup(self, n_sol: int, n_evm: int, threshold: int,

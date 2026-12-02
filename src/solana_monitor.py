@@ -167,7 +167,7 @@ class SolanaMonitor:
             self.session = session
             n = self.subs_per_conn
             chunks = [self.wallets[i:i + n] for i in range(0, len(self.wallets), n)]
-            log(f"Realtime monitor: {len(self.wallets)} wallets over {len(chunks)} WebSocket(s) -> {self.ws_url[:45]}...")
+            log(f"Realtime monitor: {len(self.wallets)} wallets over {len(chunks)} WebSocket(s) -> {self.ws_url.split('?')[0]}")
             await asyncio.gather(
                 *(self._ws_loop(ws_session, i, c) for i, c in enumerate(chunks)),
                 self._housekeeping(),

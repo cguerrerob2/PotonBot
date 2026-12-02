@@ -18,6 +18,7 @@ from src.solana_extras import get_top_holders, get_pump_info, summarize_holders
 from src.logutil import log as _log
 from src.traders import annotate_traders
 from src.learning import ScoreLearner
+from src.paper import PaperTrader
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DEFAULT_SOL_RPC = "https://api.mainnet-beta.solana.com"
@@ -266,7 +267,11 @@ async def main():
 
     learn_cfg = cfg.get("learning", {})
     if learn_cfg.get("enabled", True):
-        learner = ScoreLearner(bot, wallets, learn_cfg, os.path.join(BASE_DIR, "data", "learning.json"))
+        paper = None
+        if cfg.get("paper", {}).get("enabled", True):
+            paper = PaperTrader(cfg.get("paper", {}), os.path.join(BASE_DIR, "data", "paper.json"))
+            bot.trade_provider = paper.trade_embed
+        learner = ScoreLearner(bot, wallets, learn_cfg, os.path.join(BASE_DIR, "data", "learning.json"), paper=paper)
         bot.stats_provider = learner.stats_embed
         tasks.append(asyncio.create_task(learner.run()))
 

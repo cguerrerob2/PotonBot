@@ -50,6 +50,7 @@ class PotonBot:
         self._ready = asyncio.Event()
         self._channel = None
         self.stats_provider = None  # () -> discord.Embed, set by the learner
+        self.trade_provider = None  # () -> discord.Embed, set by the paper trader
         self.tree = discord.app_commands.CommandTree(self.client)
 
         @self.client.event
@@ -65,18 +66,30 @@ class PotonBot:
         async def stats_cmd(interaction: discord.Interaction):
             await interaction.response.send_message(embed=self._stats_embed())
 
+        @self.tree.command(name="trade", description="Paper trading: $10K fake balance buying every alert (2x TP + 25% moonbag)")
+        async def trade_cmd(interaction: discord.Interaction):
+            await interaction.response.send_message(embed=self._trade_embed())
+
         @self.client.event
         async def on_message(message: discord.Message):
             # fallback without the slash command: "@Poton stats" (mentions carry content without privileged intents)
             if message.author.bot or self.client.user not in message.mentions:
                 return
-            if "stats" in (message.content or "").lower():
+            text = (message.content or "").lower()
+            if "trade" in text:
+                await message.reply(embed=self._trade_embed(), mention_author=False)
+            elif "stats" in text:
                 await message.reply(embed=self._stats_embed(), mention_author=False)
 
     def _stats_embed(self) -> discord.Embed:
         if not self.stats_provider:
             return discord.Embed(description="Stats are off (learning disabled in config.json).")
         return self.stats_provider()
+
+    def _trade_embed(self) -> discord.Embed:
+        if not self.trade_provider:
+            return discord.Embed(description="Paper trading is off (paper.enabled in config.json).")
+        return self.trade_provider()
 
     async def start(self):
         task = asyncio.create_task(self.client.start(self.token))
@@ -88,7 +101,7 @@ class PotonBot:
             guild = discord.Object(id=self._channel.guild.id)
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
-            log("DISCORD", "/stats command registered")
+            log("DISCORD", "/stats and /trade commands registered")
         except Exception as e:
             log("DISCORD", f"Could not register /stats ({e}); use '@Poton stats' instead")
         return task

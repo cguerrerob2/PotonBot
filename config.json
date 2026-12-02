@@ -46,5 +46,17 @@
     "prior_alerts": 6,
     "min_multiplier": 0.4,
     "max_multiplier": 1.25
+  },
+  "paper": {
+    "enabled": true,
+    "start_balance": 10000,
+    "position_pct": 3,
+    "take_profit_x": 2.0,
+    "take_profit_sell_pct": 75,
+    "moonbag_trailing_pct": 50,
+    "stop_loss_pct": 50,
+    "max_hold_hours": 24,
+    "fee_pct": 1.5,
+    "backfill_days": 7
   }
 }

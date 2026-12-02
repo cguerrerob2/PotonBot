@@ -11,6 +11,7 @@ import aiohttp
 import discord
 
 from .logutil import log as _log
+from .paper import simulate
 from .tracker import trader_group
 
 GT_API = "https://api.geckoterminal.com/api/v2"
@@ -73,7 +74,7 @@ class ScoreLearner:
     data/learning.json only caches finished evaluations to save API calls.
     """
 
-    def __init__(self, bot, wallets: list, cfg: dict, cache_path: str):
+    def __init__(self, bot, wallets: list, cfg: dict, cache_path: str, paper=None):
         self.bot = bot
         self.wallets = wallets
         self.window_days = float(cfg.get("window_days", 7))
@@ -83,6 +84,7 @@ class ScoreLearner:
         self.min_mult = float(cfg.get("min_multiplier", 0.4))
         self.max_mult = float(cfg.get("max_multiplier", 1.25))
         self.cache_path = cache_path
+        self.paper = paper  # PaperTrader: simulated on the same candles
         self.cache = self._load()
         self._last_gt = 0.0
         for w in wallets:
@@ -154,6 +156,8 @@ class ScoreLearner:
                 self.cache[ca]["traders"] = a["traders"]
         self.cache = {ca: r for ca, r in self.cache.items() if r.get("ts", 0) >= horizon}
         self._save()
+        if self.paper:
+            self.paper.update(alerts, self.cache)
         self.window_alerts = len(alerts)
         self._apply()
         return max(0, len(pending) - done)
@@ -213,8 +217,11 @@ class ScoreLearner:
                     rows.append(c)
         if not rows:
             # no market data at all: dead/rugged token, judge it as a miss once it's old enough
-            return {"peak": 0.0, "wick": 0.0, "last": 0.0, "low": 0.0,
-                    "final": time.time() - a["ts"] > 6 * 3600}
+            final = time.time() - a["ts"] > 6 * 3600
+            res = {"peak": 0.0, "wick": 0.0, "last": 0.0, "low": 0.0, "final": final}
+            if final and self.paper:
+                res["sim"] = {"fills": [[a["ts"] + 6 * 3600, 1.0, 0.0, "RUG"]], "open": 0, "mark": 0.0}
+            return res
         rows.sort()
         entry = a["entry"] or rows[0][1]
         if not entry:
@@ -222,8 +229,11 @@ class ScoreLearner:
         peak = max(c[4] for c in rows) / entry  # best 5m close: a price you could actually sell at
         last = rows[-1][4] / entry
         final = time.time() - a["ts"] >= 86400 or (last < 0.3 and peak < 1.2)
-        return {"peak": round(peak, 3), "wick": round(max(c[2] for c in rows) / entry, 3),
-                "last": round(last, 3), "low": round(min(c[3] for c in rows) / entry, 3), "final": final}
+        res = {"peak": round(peak, 3), "wick": round(max(c[2] for c in rows) / entry, 3),
+               "last": round(last, 3), "low": round(min(c[3] for c in rows) / entry, 3), "final": final}
+        if self.paper:
+            res["sim"] = simulate(rows, entry, a["ts"], self.paper.rules, final)
+        return res
 
     # ---------------- score update ----------------
 

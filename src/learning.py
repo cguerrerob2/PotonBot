@@ -133,6 +133,10 @@ class ScoreLearner:
                        if time.time() - a["ts"] >= 3600
                        and not self.cache.get(a["ca"], {}).get("final")
                        and time.time() - self.cache.get(a["ca"], {}).get("checked", 0) > 2 * 3600]
+            if pending:
+                log(f"{len(alerts)} alerts in the last {self.window_days:g} days · "
+                    f"{sum('peak' in r for r in self.cache.values())} evaluated · "
+                    f"checking {min(len(pending), self.per_cycle)} of {len(pending)} pending now")
             done = 0
             for a in sorted(pending, key=lambda a: a["ts"]):
                 if done >= self.per_cycle:

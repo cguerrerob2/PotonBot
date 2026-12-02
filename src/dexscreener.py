@@ -37,12 +37,80 @@ async def fetch_sol_price() -> float | None:
         return _sol_price_cache["price"]
 
 
+# Fields an alert card can't do without; if a source leaves any empty, the next source fills it
+CORE_FIELDS = ("price_usd", "fdv", "liquidity")
+
+
+def _missing(info: dict) -> bool:
+    return not info or any(info.get(k) in (None, "", 0) for k in CORE_FIELDS)
+
+
+def _merge(base: dict, extra: dict) -> dict:
+    """Keep what `base` has, fill only its empty fields from `extra`."""
+    out = dict(base or {})
+    for k, v in (extra or {}).items():
+        if out.get(k) in (None, "", 0) and v not in (None, ""):
+            out[k] = v
+    return out
+
+
 async def fetch_token_info(chain: str, token: str, timeout: int = 8) -> dict:
-    """Datos completos del token: Dexscreener primero, GeckoTerminal como fallback (Pons/Stonks/etc)."""
+    """
+    Datos completos del token: Dexscreener primero; lo que falte lo completan Jupiter (SOL) y
+    GeckoTerminal. Dexscreener deja precio/FDV/liq vacios en pares que no sabe pasar a USD
+    (p. ej. tokens Meteora DBC pareados contra xStocks como BRK.Bx).
+    """
     info = await _fetch_dexscreener(chain, token, timeout)
-    if info:
-        return info
-    return await _fetch_geckoterminal(chain, token, timeout)
+    if _missing(info) and chain == "SOL":
+        info = _merge(info, await _fetch_jupiter(token, timeout))
+    if _missing(info):
+        info = _merge(info, await _fetch_geckoterminal(chain, token, timeout))
+    return info
+
+
+async def _fetch_jupiter(token: str, timeout: int = 8) -> dict:
+    """Jupiter token search (SOL): price, FDV, liquidity, 1h stats, icon. {} if unknown."""
+    url = f"https://lite-api.jup.ag/tokens/v2/search?query={token}"
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=timeout)) as resp:
+                if resp.status != 200:
+                    return {}
+                data = await resp.json()
+        t = next((x for x in data or [] if x.get("id") == token), None)
+        if not t:
+            return {}
+        h1 = t.get("stats1h") or {}
+        h24 = t.get("stats24h") or {}
+        created_ms = None
+        created = (t.get("firstPool") or {}).get("createdAt")
+        if created:
+            try:
+                created_ms = datetime.fromisoformat(created.replace("Z", "+00:00")).timestamp() * 1000
+            except ValueError:
+                pass
+
+        def vol(stats):
+            total = (stats.get("buyVolume") or 0) + (stats.get("sellVolume") or 0)
+            return total or None
+
+        return {
+            "symbol": t.get("symbol") or "",
+            "name": t.get("name") or "",
+            "price_usd": t.get("usdPrice"),
+            "mcap": t.get("mcap") or t.get("fdv"),
+            "fdv": t.get("fdv"),
+            "liquidity": t.get("liquidity"),
+            "vol24": vol(h24),
+            "vol1h": vol(h1),
+            "chg1h": h1.get("priceChange"),
+            "buys1h": h1.get("numBuys"),
+            "sells1h": h1.get("numSells"),
+            "created_ms": created_ms,
+            "image": t.get("icon") or "",
+        }
+    except Exception:
+        return {}
 
 
 GT_NETWORKS = {"SOL": "solana", "BASE": "base", "BSC": "bsc", "HOOD": "robinhood"}
@@ -157,6 +225,7 @@ async def _fetch_dexscreener(chain: str, token: str, timeout: int = 8) -> dict:
         return {
             "symbol": base.get("symbol") or "",
             "name": base.get("name") or "",
+            "quote": (best.get("quoteToken") or {}).get("symbol") or "",
             "price_usd": best.get("priceUsd"),
             "mcap": best.get("marketCap") or best.get("fdv"),
             "fdv": best.get("fdv"),

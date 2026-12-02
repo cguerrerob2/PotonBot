@@ -38,6 +38,11 @@ def normalize_rpc(url: str) -> tuple[str, str | None]:
     return DEFAULT_SOL_RPC, f"SOLANA_RPC_URL '{u[:30]}' is not a valid URL — using public RPC (slow!)"
 
 
+def mask_key(url: str) -> str:
+    """Hide API keys before a URL goes to logs or Discord."""
+    return re.sub(r"(api-key=)[^&]+", r"\1***", url)
+
+
 async def check_rpc_health(rpc_url: str) -> bool:
     """Quick getSlot call to verify the RPC works before starting monitors."""
     try:
@@ -159,9 +164,9 @@ async def main():
     rpc_ok = await check_rpc_health(sol_rpc)
     if not rpc_ok:
         log("FATAL: Solana RPC is NOT reachable. The SOL monitor cannot work. Fix SOLANA_RPC_URL!")
-        await bot.send_rpc_warning(sol_rpc)
+        await bot.send_rpc_warning(mask_key(sol_rpc))
     else:
-        log(f"Solana RPC OK: {sol_rpc[:60]}")
+        log(f"Solana RPC OK: {mask_key(sol_rpc)}")
 
     async def on_alert(chain, token_addr, count, score_sum, buys):
         # Dashboard data in parallel

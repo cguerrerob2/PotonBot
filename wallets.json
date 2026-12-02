@@ -2958,5 +2958,105 @@
     "alertsOnBubble": true,
     "sound": "Pop",
     "score": 0.91
+  },
+  {
+    "address": "8k1sAmVUjzaZkxqexeYkCPphjcQobYugQeGmCyvKtHNG",
+    "name": "Poorgoat",
+    "emoji": "🐐",
+    "alertsOnToast": true,
+    "alertsOnFeed": true,
+    "alertsOnBubble": true,
+    "sound": "default",
+    "score": 0.3
+  },
+  {
+    "address": "HZXdwRRw27kfpYtTqc7bMfrRgK3LSUaiKDFtqoEihik8",
+    "name": "Euris",
+    "emoji": "🧿",
+    "alertsOnToast": true,
+    "alertsOnFeed": true,
+    "alertsOnBubble": true,
+    "sound": "default",
+    "score": 0.3
+  },
+  {
+    "address": "GV6UUmNxz2RpKxmNAPadYKb7uQpszwqQAu3qLJxVdC52",
+    "name": "Ansem",
+    "emoji": "",
+    "alertsOnToast": true,
+    "alertsOnFeed": true,
+    "alertsOnBubble": true,
+    "sound": "default",
+    "score": 0.3
+  },
+  {
+    "address": "5S8izhtVDvrr25hHWWnrhQNDBJscmUhXfH1K2xUSMF6G",
+    "name": "itsphobia Fomo",
+    "emoji": "👀",
+    "alertsOnToast": false,
+    "alertsOnFeed": false,
+    "alertsOnBubble": true,
+    "sound": "Pop",
+    "score": 0.3
+  },
+  {
+    "address": "AH75Bn6QHSt5K2Ad4p1otns3JTwpSJWZTwiwKWNhmnKx",
+    "name": "bystevenr Fomo",
+    "emoji": "👀",
+    "alertsOnToast": false,
+    "alertsOnFeed": false,
+    "alertsOnBubble": true,
+    "sound": "Pop",
+    "score": 0.3
+  },
+  {
+    "address": "E7gozEiAPNhpJsdS52amhhN2XCAqLZa7WPrhyR6C8o4S",
+    "name": "evening",
+    "emoji": "🌻",
+    "alertsOnToast": false,
+    "alertsOnFeed": false,
+    "alertsOnBubble": true,
+    "sound": "",
+    "score": 0.3
+  },
+  {
+    "address": "7D5fAcz2LTARqPc7D1L2aVFDajizw358PV4tPCTDJpE5",
+    "name": "NightOwl Troupe",
+    "emoji": "🦉",
+    "alertsOnToast": false,
+    "alertsOnFeed": false,
+    "alertsOnBubble": true,
+    "sound": "Pop",
+    "score": 0.3
+  },
+  {
+    "address": "9dJKzPJQVoSLQ3ujdzUpUw3o2Ef2kTJLTgbLWnCMMD3i",
+    "name": "Euris Main",
+    "emoji": "🧿",
+    "alertsOnToast": false,
+    "alertsOnFeed": false,
+    "alertsOnBubble": true,
+    "sound": "",
+    "score": 0.3
+  },
+  {
+    "address": "2RFKTfaSHeqor2CUD3oAcqiU8JbaFTxo7uTgvAWhCDqi",
+    "name": "Chairman 2",
+    "emoji": "🪑",
+    "alertsOnToast": false,
+    "alertsOnFeed": false,
+    "alertsOnBubble": true,
+    "sound": "",
+    "score": 0.3
+  },
+  {
+    "address": "Be24Gbf5KisDk1LcWWZsBn8dvB816By7YzYF5zWZnRR6",
+    "name": "Chairman",
+    "emoji": "🪑",
+    "alertsOnToast": true,
+    "alertsOnFeed": true,
+    "alertsOnBubble": true,
+    "sound": "default",
+    "score": 0.3
   }
 ]

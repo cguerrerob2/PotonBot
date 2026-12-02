@@ -128,7 +128,7 @@ class PotonBot:
         name = info.get("name") or symbol
         chg1h = _num(info.get("chg1h"))
         chg = f"{chg1h:+.1f}%".replace("+", "") if chg1h is not None else "?"
-        quote = CHAIN_QUOTES.get(chain, chain)
+        quote = info.get("quote") or CHAIN_QUOTES.get(chain, chain)
         return f"💊 **{name} [{_short(info.get('fdv'))}/{chg}] - {symbol}/{quote}**"
 
     def build_embed(self, chain: str, token: str, count: int, score_sum: float,

@@ -91,6 +91,7 @@ class ScoreLearner:
         for w in wallets:
             self.groups.setdefault(trader_group(w.get("trader_name") or w["rename"]), []).append(w)
         self.report = []  # last computed per-trader stats (for the summary command/log)
+        self.window_alerts = 0  # distinct tokens alerted in the window (from the last history read)
 
     # ---------------- persistence ----------------
 
@@ -153,6 +154,7 @@ class ScoreLearner:
                 self.cache[ca]["traders"] = a["traders"]
         self.cache = {ca: r for ca, r in self.cache.items() if r.get("ts", 0) >= horizon}
         self._save()
+        self.window_alerts = len(alerts)
         self._apply()
         return max(0, len(pending) - done)
 
@@ -285,7 +287,9 @@ class ScoreLearner:
         median = peaks[n // 2] if n % 2 else (peaks[n // 2 - 1] + peaks[n // 2]) / 2
         geo = math.exp(sum(math.log(max(p, 0.01)) for p in peaks) / n)
         pending = sum(1 for r in rows if not r.get("final"))
-        lines = [
+        catching_up = self.window_alerts - n
+        lines = ([f"⏳ Evaluated `{n}` of `{self.window_alerts}` alerts so far — still catching up "
+                  f"(~30 every few minutes; tokens under 1h old wait)"] if catching_up > 5 else []) + [
             f"🎯 **WR (2x+): {sum(1 for p in peaks if p >= 2) / n:.0%}** of `{n}` alerts"
             + (f" · `{pending}` still running (<24h)" if pending else ""),
             f"📊 1.5x+ {rate(lambda r: r['peak'] >= 1.5)} · 3x+ {rate(lambda r: r['peak'] >= 3)} · "

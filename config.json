@@ -44,8 +44,8 @@
     "interval_minutes": 30,
     "evals_per_cycle": 30,
     "prior_alerts": 6,
-    "min_multiplier": 0.4,
-    "max_multiplier": 1.25
+    "avg_trader_score": 0.85,
+    "min_alerts_listed": 5
   },
   "paper": {
     "enabled": true,

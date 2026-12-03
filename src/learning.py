@@ -81,8 +81,8 @@ class ScoreLearner:
         self.interval = int(cfg.get("interval_minutes", 30)) * 60
         self.per_cycle = int(cfg.get("evals_per_cycle", 80))
         self.prior = float(cfg.get("prior_alerts", 6))      # shrinkage: how many alerts until we trust the data
-        self.min_mult = float(cfg.get("min_multiplier", 0.4))
-        self.max_mult = float(cfg.get("max_multiplier", 1.25))
+        self.avg_score = float(cfg.get("avg_trader_score", 0.85))  # score of a trader whose alerts do average
+        self.min_alerts_listed = int(cfg.get("min_alerts_listed", 5))
         self.cache_path = cache_path
         self.paper = paper  # PaperTrader: simulated on the same candles
         self.cache = self._load()
@@ -247,6 +247,7 @@ class ScoreLearner:
         for ca, grade in graded.items():
             for g in self.cache[ca].get("traders") or []:
                 per.setdefault(g, []).append((grade, self.cache[ca]["peak"]))
+        prev = {r["trader"]: r["score"] for r in self.report}
         self.report = []
         changed = 0
         for g, ws in self.groups.items():
@@ -254,23 +255,24 @@ class ScoreLearner:
             n = len(results)
             mean = sum(r[0] for r in results) / n if n else avg
             rel = mean / avg if avg > 0 else 1.0
-            # shrink toward 1.0 when there are few alerts for this trader
-            mult = (n * rel + self.prior) / (n + self.prior)
-            mult = max(self.min_mult, min(self.max_mult, mult))
+            # what this trader's alerts say: an average trader earns avg_score, 2x better maxes out
+            earned = max(0.05, min(1.0, self.avg_score * rel))
             for w in ws:
-                new = round(max(0.05, min(1.0, w["base_score"] * mult)), 3)
+                # wallets.json score is only the starting belief: the more alerts, the more the results weigh
+                new = round((self.prior * w["base_score"] + n * earned) / (self.prior + n), 3)
                 if abs(new - float(w.get("score", 0))) >= 0.005:
                     changed += 1
                 w["score"] = new
             if n:
-                wins = sum(1 for r in results if r[1] >= 2)
+                name = ws[0].get("trader_name") or ws[0]["rename"]
+                score = max(w["score"] for w in ws)  # a trader counts with its best wallet's score (see tracker)
                 self.report.append({
-                    "trader": ws[0].get("trader_name") or ws[0]["rename"], "alerts": n, "wins_2x": wins,
+                    "trader": name, "alerts": n, "wins_2x": sum(1 for r in results if r[1] >= 2),
                     "avg_peak": math.exp(sum(math.log(max(r[1], 0.01)) for r in results) / n),
-                    "mult": mult,  # a trader counts with its best wallet's score (see tracker)
-                    "score": max(w["score"] for w in ws), "base": max(w["base_score"] for w in ws),
+                    "rel": rel, "score": score, "base": max(w["base_score"] for w in ws),
+                    "prev": prev.get(name, score),
                 })
-        self.report.sort(key=lambda r: r["mult"])
+        self.report.sort(key=lambda r: r["score"] - r["base"])
         hit = sum(1 for r in self.cache.values() if r.get("peak", 0) >= 2) / max(len(graded), 1)
         log(f"Scores updated from {len(graded)} alerts (2x+ rate {hit:.0%}, avg grade {avg:.2f}); "
             f"{changed} wallet scores changed")
@@ -326,13 +328,18 @@ class ScoreLearner:
         embed.add_field(name="🏆 Best", value="\n".join(coin(r) for r in ranked[::-1][:5]), inline=True)
         embed.add_field(name="🗑️ Worst", value="\n".join(coin(r) for r in ranked[:5]), inline=True)
 
-        rep_rows = [r for r in self.report if r["alerts"] >= 3]
+        rep_rows = [r for r in self.report if r["alerts"] >= self.min_alerts_listed]
         if rep_rows:
             def trader(r):
-                return f"**{r['trader']}** `{r['wins_2x']}/{r['alerts']}` · ⭐`{r['base']:.2f}→{r['score']:.2f}`"
-            best = sorted(rep_rows, key=lambda r: (r["wins_2x"] / r["alerts"], r["avg_peak"]), reverse=True)
-            embed.add_field(name="🧠 Top traders (2x+/alerts)", value="\n".join(trader(r) for r in best[:6]), inline=False)
+                trend = r["score"] - r["prev"]
+                arrow = f" ({'▲' if trend > 0 else '▼'}{abs(trend):.2f})" if abs(trend) >= 0.005 else ""
+                return (f"**{r['trader']}** 2x `{r['wins_2x']}/{r['alerts']}` · avg peak `{r['avg_peak']:.1f}x` · "
+                        f"⭐`{r['base']:.2f}→{r['score']:.2f}`{arrow}")
+            # ranked by how their alerts did vs the average alert, the same thing that moves the score
+            best = sorted(rep_rows, key=lambda r: r["rel"], reverse=True)
+            embed.add_field(name=f"🧠 Top traders (≥{self.min_alerts_listed} alerts)",
+                            value="\n".join(trader(r) for r in best[:6]), inline=False)
             embed.add_field(name="📉 Worst traders", value="\n".join(trader(r) for r in best[::-1][:6]), inline=False)
         embed.set_footer(text="WR = alerts whose price reached 2x the alert price (best 5m close, 24h) · "
-                              "scores re-weighted automatically from these results")
+                              "score = starting score blended with these results (more alerts → results weigh more)")
         return embed

@@ -11,18 +11,19 @@ import aiohttp
 import discord
 
 from .logutil import log as _log
-from .paper import simulate
+from .solana_extras import get_risk
 from .tracker import trader_group
 
 GT_API = "https://api.geckoterminal.com/api/v2"
 CA_RE = re.compile(r"`([1-9A-HJ-NP-Za-km-z]{32,44})`")
 TRADER_RE = re.compile(r"\*\*(.+?)\*\*(?: ×\d+)? ?⭐ ?`[\d.]+`")
 PRICE_RE = re.compile(r"USD: `([\d.]+)`")
+TH_RE = re.compile(r"TH: .*`\[(\d+)%\]`")
 TITLE_RE = re.compile(r"💊 \*\*(.+?) \[.*?\] - (.+?)/")
 
 
 # bump when the way an alert is measured changes: older cached results get re-evaluated
-EVAL_VERSION = 2
+EVAL_VERSION = 3
 
 
 def log(msg: str):
@@ -46,7 +47,10 @@ def parse_alert(message) -> dict | None:
     price = PRICE_RE.search(desc)
     title = TITLE_RE.search(message.content or "")
     names = [re.sub(r"^\W+", "", n).strip() for n in TRADER_RE.findall(text)]
+    th = TH_RE.search(desc)
     return {
+        "th10": int(th.group(1)) if th else None,
+        "risk": parse_risk(desc),
         "ca": ca,
         "ts": message.created_at.timestamp(),
         "entry": float(price.group(1)) if price else None,
@@ -54,6 +58,29 @@ def parse_alert(message) -> dict | None:
         "traders": sorted({trader_group(n) for n in names if n}),
         "url": message.jump_url,
     }
+
+
+def parse_risk(desc: str) -> dict:
+    """The card's 🛡️ line (see PotonBot.build_embed) back into flags."""
+    out = {}
+    m = re.search(r"Mint (✅|❌)", desc)
+    if m:
+        out["mint"] = m.group(1) == "✅"
+    m = re.search(r"Freeze (✅|❌)", desc)
+    if m:
+        out["freeze"] = m.group(1) == "✅"
+    m = re.search(r"RugCheck `(\d+)`", desc)
+    if m:
+        out["rug_score"] = int(m.group(1))
+    m = re.search(r"Dev `([\d.]+)%`", desc)
+    if m:
+        out["dev_pct"] = float(m.group(1))
+    m = re.search(r"Serial dev `(\d+)`", desc)
+    if m:
+        out["dev_mints"] = int(m.group(1))
+    if "Creator rugged before" in desc:
+        out["creator_rugged"] = True
+    return out
 
 
 def outcome(peak_x: float) -> float:
@@ -89,6 +116,8 @@ class ScoreLearner:
         self.min_alerts_listed = int(cfg.get("min_alerts_listed", 5))
         self.cache_path = cache_path
         self.paper = paper  # PaperTrader: simulated on the same candles
+        if paper:
+            paper.score_of = self.trader_score
         self.cache = self._load()
         self._last_gt = 0.0
         for w in wallets:
@@ -151,8 +180,12 @@ class ScoreLearner:
                     break
                 res = await self._evaluate(session, a)
                 done += 1
+                # cards from before the 🛡️ line: take a snapshot now (authorities and the creator's
+                # rug history rarely change after launch; Jupiter/RugCheck, not GeckoTerminal)
+                risk = a.get("risk") or self.cache.get(a["ca"], {}).get("risk") or await get_risk(a["ca"])
                 # no price data yet -> entry without "peak": skipped by the scoring, retried in 2h
                 self.cache[a["ca"]] = {**(res or {}), "v": EVAL_VERSION, "ts": a["ts"], "traders": a["traders"],
+                                       "traders0": a.get("traders0") or a["traders"], "risk": risk,
                                        "checked": time.time(), "symbol": a.get("symbol", ""), "url": a.get("url", "")}
         # keep traders up to date for cached tokens (re-alerts add traders), drop expired
         horizon = time.time() - self.window_days * 86400
@@ -182,6 +215,7 @@ class ScoreLearner:
                 merged = set(alerts[a["ca"]]["traders"]) | set(a["traders"])
                 alerts[a["ca"]]["traders"] = sorted(merged)
             else:
+                a["traders0"] = list(a["traders"])  # who was in AT the first alert
                 alerts[a["ca"]] = a
         return alerts
 
@@ -224,8 +258,8 @@ class ScoreLearner:
             # no market data at all: dead/rugged token, judge it as a miss once it's old enough
             final = time.time() - a["ts"] > 6 * 3600
             res = {"peak": 0.0, "wick": 0.0, "last": 0.0, "low": 0.0, "final": final}
-            if final and self.paper:
-                res["sim"] = {"fills": [[a["ts"] + 6 * 3600, 1.0, 0.0, "RUG"]], "open": 0, "mark": 0.0}
+            if final:
+                res["path"] = [[6 * 3600, 0.0, 0.0, 0.0, 0.0]]
             return res
         rows.sort()
         entry = a["entry"] or rows[0][1]
@@ -240,8 +274,10 @@ class ScoreLearner:
         final = time.time() - a["ts"] >= 86400 or (last < 0.3 and peak < 1.2)
         res = {"peak": round(peak, 3), "wick": round(max(c[2] for c in rows) / entry, 3),
                "last": round(last, 3), "low": round(min(c[3] for c in rows) / entry, 3), "final": final}
-        if self.paper:
-            res["sim"] = simulate(rows, entry, a["ts"], self.paper.rules, final)
+        # 5m candles relative to the entry, t = seconds since the alert: the paper trader re-simulates
+        # any rule set on these (4 significant digits keep data/*.json small)
+        res["path"] = [[int(c[0] - a["ts"]), *(float(f"{v / entry:.4g}") for v in c[1:5])]
+                       for c in rows if c[0] - a["ts"] <= 86400]
         return res
 
     # ---------------- score update ----------------
@@ -290,6 +326,10 @@ class ScoreLearner:
         for r in self.report[-5:]:
             log(f"  ↑ {r['trader']}: {r['wins_2x']}/{r['alerts']} alerts 2x+ → score {r['base']:.2f} → {r['score']:.2f}")
 
+    def trader_score(self, group: str):
+        ws = self.groups.get(group)
+        return max(float(w.get("score", 0.3)) for w in ws) if ws else None
+
     # ---------------- /stats ----------------
 
     def stats_embed(self) -> discord.Embed:
@@ -321,12 +361,12 @@ class ScoreLearner:
         ]
         by = {}
         for r in rows:
-            k = min(len(r.get("traders") or []), 5)
+            k = min(len(r.get("traders0") or r.get("traders") or []), 5)  # at the first alert: no lookahead
             by.setdefault(k, []).append(r["peak"])
         parts = [f"{k}{'+' if k == 5 else ''} → `{sum(p >= 2 for p in v) / len(v):.0%}` ({len(v)})"
                  for k, v in sorted(by.items()) if k]
         if parts:
-            lines.append("👥 WR by traders in: " + " · ".join(parts))
+            lines.append("👥 WR by traders in at the alert: " + " · ".join(parts))
         embed.description = "\n".join(lines)
 
         def coin(r):

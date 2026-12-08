@@ -51,6 +51,7 @@ class PotonBot:
         self._channel = None
         self.stats_provider = None  # () -> discord.Embed, set by the learner
         self.trade_provider = None  # () -> discord.Embed, set by the paper trader
+        self.backtest_provider = None
         self.tree = discord.app_commands.CommandTree(self.client)
 
         @self.client.event
@@ -69,6 +70,13 @@ class PotonBot:
         @self.tree.command(name="trade", description="Paper trading: $10K fake balance buying every alert (2x TP + 25% moonbag)")
         async def trade_cmd(interaction: discord.Interaction):
             await interaction.response.send_message(embed=self._trade_embed())
+
+        @self.tree.command(name="backtest", description="Compare the old trading rules with each improvement on the same alerts")
+        async def backtest_cmd(interaction: discord.Interaction):
+            if not self.backtest_provider:
+                await interaction.response.send_message("Paper trading is off.")
+                return
+            await interaction.response.send_message(embed=self.backtest_provider())
 
         @self.client.event
         async def on_message(message: discord.Message):
@@ -101,7 +109,7 @@ class PotonBot:
             guild = discord.Object(id=self._channel.guild.id)
             self.tree.copy_global_to(guild=guild)
             await self.tree.sync(guild=guild)
-            log("DISCORD", "/stats and /trade commands registered")
+            log("DISCORD", "/stats, /trade and /backtest commands registered")
         except Exception as e:
             log("DISCORD", f"Could not register /stats ({e}); use '@Poton stats' instead")
         return task
@@ -187,6 +195,29 @@ class PotonBot:
             lines.append("")
             pcts = "·".join(f"[{p:.1f}](https://solscan.io/account/{a})" for a, p in th["top5"])
             lines.append(f"👥 TH: {pcts} `[{th['sum10']:.0f}%]`")
+        risk = extra.get("risk") or {}
+        if risk:
+            # format is parsed back by learning.parse_risk for the paper trader's anti-rug filters
+            parts = []
+            if "mint" in risk:
+                parts.append(f"Mint {'✅' if risk['mint'] else '❌'}")
+            if "freeze" in risk:
+                parts.append(f"Freeze {'✅' if risk['freeze'] else '❌'}")
+            if risk.get("lp_locked") is not None:
+                parts.append(f"LP 🔒`{risk['lp_locked']:.0f}%`")
+            if risk.get("dev_pct") is not None:
+                parts.append(f"Dev `{risk['dev_pct']:.1f}%`")
+            if risk.get("rug_score") is not None:
+                parts.append(f"RugCheck `{risk['rug_score']}`")
+            if parts:
+                lines.append("🛡️ " + " · ".join(parts))
+            flags = []
+            if risk.get("creator_rugged"):
+                flags.append("Creator rugged before")
+            if (risk.get("dev_mints") or 0) >= 20:
+                flags.append(f"Serial dev `{risk['dev_mints']}` launches")
+            if flags:
+                lines.append("⚠️ " + " · ".join(flags))
         if pump.get("creator"):
             c = pump["creator"]
             lines.append(f"👨‍💻 Dev: [{c[:4]}…{c[-4:]}](https://solscan.io/account/{c})")

@@ -109,3 +109,41 @@ async def get_pump_info(mint: str) -> dict:
             except Exception:
                 continue
     return {}
+
+
+async def get_risk(mint: str) -> dict:
+    """
+    Anti-rug snapshot at alert time: Jupiter audit (authorities, dev holding, dev's launch count)
+    + RugCheck summary (risk score 0-100, creator's rug history). {} if both fail.
+    """
+    async def fetch(session, url):
+        try:
+            async with session.get(url, timeout=aiohttp.ClientTimeout(total=6)) as resp:
+                return await resp.json() if resp.status == 200 else None
+        except Exception:
+            return None
+
+    async with aiohttp.ClientSession(headers={"Accept": "application/json"}) as session:
+        jup, rug = await asyncio.gather(
+            fetch(session, f"https://lite-api.jup.ag/tokens/v2/search?query={mint}"),
+            fetch(session, f"https://api.rugcheck.xyz/v1/tokens/{mint}/report/summary"),
+        )
+    out = {}
+    token = next((t for t in jup or [] if isinstance(t, dict) and t.get("id") == mint), None)
+    audit = (token or {}).get("audit") or {}
+    if "mintAuthorityDisabled" in audit:
+        out["mint"] = bool(audit["mintAuthorityDisabled"])
+    if "freezeAuthorityDisabled" in audit:
+        out["freeze"] = bool(audit["freezeAuthorityDisabled"])
+    if audit.get("devBalancePercentage") is not None:
+        out["dev_pct"] = float(audit["devBalancePercentage"])
+    if audit.get("devMints") is not None:
+        out["dev_mints"] = int(audit["devMints"])
+    if isinstance(rug, dict):
+        if rug.get("score_normalised") is not None:
+            out["rug_score"] = int(rug["score_normalised"])
+        if rug.get("lpLockedPct") is not None:
+            out["lp_locked"] = float(rug["lpLockedPct"])
+        names = {(r.get("name") or "").lower() for r in rug.get("risks") or []}
+        out["creator_rugged"] = any("creator history of rugged" in n for n in names)
+    return out

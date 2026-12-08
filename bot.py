@@ -14,7 +14,7 @@ from src.solana_monitor import SolanaMonitor
 from src.evm_monitor import EvmMonitor
 from src.discord_bot import PotonBot
 from src.dexscreener import fetch_token_info, fetch_sol_price
-from src.solana_extras import get_top_holders, get_pump_info, summarize_holders
+from src.solana_extras import get_top_holders, get_pump_info, get_risk, summarize_holders
 from src.logutil import log as _log
 from src.traders import annotate_traders
 from src.learning import EVAL_VERSION, ScoreLearner
@@ -201,11 +201,12 @@ async def main():
 
     async def on_alert(chain, token_addr, count, score_sum, buys):
         # Dashboard data in parallel
-        info, sol_price, holders, pump = await asyncio.gather(
+        info, sol_price, holders, pump, risk = await asyncio.gather(
             fetch_token_info(chain, token_addr),
             fetch_sol_price() if chain == "SOL" else asyncio.sleep(0, result=None),
             get_top_holders(sol_rpc, token_addr) if chain == "SOL" else asyncio.sleep(0, result={}),
             get_pump_info(token_addr) if chain == "SOL" else asyncio.sleep(0, result={}),
+            get_risk(token_addr) if chain == "SOL" else asyncio.sleep(0, result={}),
         )
         if chain == "SOL":
             info = live_price(info or {}, buys, sol_price, (holders or {}).get("supply"))
@@ -257,7 +258,7 @@ async def main():
         pair_addr = (info or {}).get("pair_address")
         if chain == "SOL" and pair_addr and holders.get("all"):
             holders = {**summarize_holders(holders["all"], {pair_addr}), "supply": holders.get("supply")}
-        extra = {"holders": holders, "pump": pump, "sol_price": sol_price}
+        extra = {"holders": holders, "pump": pump, "sol_price": sol_price, "risk": risk}
         await bot.send_alert(chain, token_addr, count, score_sum, buys, info, extra)
 
     tracker = BuyTracker(
@@ -303,6 +304,7 @@ async def main():
         if cfg.get("paper", {}).get("enabled", True):
             paper = PaperTrader(cfg.get("paper", {}), os.path.join(BASE_DIR, "data", "paper.json"), EVAL_VERSION)
             bot.trade_provider = paper.trade_embed
+            bot.backtest_provider = paper.backtest_embed
         learner = ScoreLearner(bot, wallets, learn_cfg, os.path.join(BASE_DIR, "data", "learning.json"), paper=paper)
         bot.stats_provider = learner.stats_embed
         tasks.append(asyncio.create_task(learner.run()))

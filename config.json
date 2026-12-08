@@ -50,13 +50,26 @@
   "paper": {
     "enabled": true,
     "start_balance": 10000,
-    "position_pct": 3,
+    "position_pct_3_traders": 1,
+    "position_pct_4plus_traders": 3,
+    "score_sizing": true,
+    "min_avg_score": 0,
     "take_profit_x": 2.0,
     "take_profit_sell_pct": 75,
     "moonbag_trailing_pct": 50,
     "stop_loss_pct": 50,
+    "time_stop_minutes": 30,
+    "time_stop_min_x": 1.2,
     "max_hold_hours": 24,
     "fee_pct": 1.5,
-    "backfill_days": 7
+    "backfill_days": 7,
+    "filters": {
+      "skip_mint_or_freeze_authority": true,
+      "skip_creator_rugged_before": true,
+      "max_rugcheck_score": 50,
+      "max_dev_launches": 100,
+      "max_top10_pct": 101,
+      "max_dev_pct": 101
+    }
   }
 }

@@ -31,7 +31,7 @@
     "catchup_on_reconnect": true,
     "signatures_page": 100,
     "min_spend_sol": 0.1,
-    "daily_rpc_budget": 30000,
+    "daily_rpc_budget": 31500,
     "budget_top_score": 0.85,
     "budget_top_pct": 95
   },

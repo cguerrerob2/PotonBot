@@ -72,12 +72,13 @@ class PaperTrader:
     so the history outlives the 7-day learning window.
     """
 
-    def __init__(self, cfg: dict, path: str):
+    def __init__(self, cfg: dict, path: str, version: int = 1):
         self.rules = PaperRules(cfg)
         self.path = path
         self.state = self._load()
-        if "start_ts" not in self.state:
-            self.state = {"start_ts": time.time() - self.rules.backfill_days * 86400, "trades": {}}
+        if "start_ts" not in self.state or self.state.get("v") != version:
+            # new portfolio, or trades were priced with an older method: start over from the backfill
+            self.state = {"start_ts": time.time() - self.rules.backfill_days * 86400, "trades": {}, "v": version}
             self._save()
         self.live = {}  # ca -> trade from the learner cache (not final yet / not evaluated yet)
         self.waiting = 0
@@ -109,6 +110,8 @@ class PaperTrader:
             if a["ts"] < start:
                 continue
             r = cache.get(ca) or {}
+            if r.get("v") != self.state.get("v"):
+                r = {}  # priced with an older method: wait for the learner to re-evaluate it
             trade = {"ts": a["ts"], "symbol": a.get("symbol", ""), "url": a.get("url", "")}
             if "sim" in r:
                 trade["sim"] = r["sim"]

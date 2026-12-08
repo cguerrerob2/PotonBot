@@ -90,6 +90,13 @@ class BuyTracker:
                 "time": now,
             }
 
+        # SOL per token paid in this very buy: the freshest price an alert can show
+        # (APIs lag minutes on fast new coins). Small buys are skipped: fees/rent would skew them.
+        sol, amt = float(buy_info.get("sol_spent") or 0), float(buy_info.get("amount") or 0)
+        if sol >= 0.05 and amt > 0:
+            entry["buys"][group]["last_price_sol"] = sol / amt
+            entry["buys"][group]["price_time"] = now
+
         count = len(entry["buys"])
         score_sum = sum(float(b.get("score", 0.3)) for b in entry["buys"].values())
 

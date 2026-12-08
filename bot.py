@@ -17,7 +17,7 @@ from src.dexscreener import fetch_token_info, fetch_sol_price
 from src.solana_extras import get_top_holders, get_pump_info, summarize_holders
 from src.logutil import log as _log
 from src.traders import annotate_traders
-from src.learning import ScoreLearner
+from src.learning import EVAL_VERSION, ScoreLearner
 from src.paper import PaperTrader
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -100,6 +100,36 @@ def log(msg: str):
     _log("MAIN", msg)
 
 
+def live_price(info: dict, buys: list, sol_price, supply) -> dict:
+    """
+    Price/FDV/MCap from the buys that just triggered the alert (SOL paid / tokens received,
+    latest buy). Dexscreener & co. lag minutes on fast new coins (cards showed 17K while the
+    coin traded at 40K+), so the on-chain fill wins whenever they disagree by more than 15%.
+    """
+    latest = max((b for b in buys if b.get("last_price_sol")), key=lambda b: b.get("price_time", 0), default=None)
+    if not latest or not sol_price:
+        return info
+    price = latest["last_price_sol"] * float(sol_price)
+    try:
+        old_price, old_fdv = float(info.get("price_usd") or 0), float(info.get("fdv") or 0)
+    except (TypeError, ValueError):
+        old_price, old_fdv = 0.0, 0.0
+    if old_price and abs(price / old_price - 1) <= 0.15:
+        return info
+    if not supply and old_price and old_fdv:
+        supply = old_fdv / old_price  # the API's own supply, consistent even when its price is stale
+    if not supply:
+        return info
+    fdv = price * supply
+    try:
+        mcap_share = float(info.get("mcap") or 0) / old_fdv if old_fdv else 1.0
+    except (TypeError, ValueError):
+        mcap_share = 1.0
+    log(f"Live price for {info.get('symbol') or '?'}: API {old_price:.10g} -> on-chain {price:.10g} "
+        f"(FDV {old_fdv:,.0f} -> {fdv:,.0f})")
+    return {**info, "price_usd": price, "fdv": fdv, "mcap": fdv * (mcap_share or 1.0), "live_price": True}
+
+
 def load_json(path: str):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -177,6 +207,8 @@ async def main():
             get_top_holders(sol_rpc, token_addr) if chain == "SOL" else asyncio.sleep(0, result={}),
             get_pump_info(token_addr) if chain == "SOL" else asyncio.sleep(0, result={}),
         )
+        if chain == "SOL":
+            info = live_price(info or {}, buys, sol_price, (holders or {}).get("supply"))
 
         # --- Filtro anti "contratos genericos": solo coins frescas de launchpad ---
         max_age_h = float(cfg.get("max_token_age_hours", 48))
@@ -223,8 +255,8 @@ async def main():
 
         # Exclude the pool/pair from top holders
         pair_addr = (info or {}).get("pair_address")
-        if chain == "SOL" and pair_addr and holders:
-            holders = summarize_holders(holders["all"], {pair_addr})
+        if chain == "SOL" and pair_addr and holders.get("all"):
+            holders = {**summarize_holders(holders["all"], {pair_addr}), "supply": holders.get("supply")}
         extra = {"holders": holders, "pump": pump, "sol_price": sol_price}
         await bot.send_alert(chain, token_addr, count, score_sum, buys, info, extra)
 
@@ -269,7 +301,7 @@ async def main():
     if learn_cfg.get("enabled", True):
         paper = None
         if cfg.get("paper", {}).get("enabled", True):
-            paper = PaperTrader(cfg.get("paper", {}), os.path.join(BASE_DIR, "data", "paper.json"))
+            paper = PaperTrader(cfg.get("paper", {}), os.path.join(BASE_DIR, "data", "paper.json"), EVAL_VERSION)
             bot.trade_provider = paper.trade_embed
         learner = ScoreLearner(bot, wallets, learn_cfg, os.path.join(BASE_DIR, "data", "learning.json"), paper=paper)
         bot.stats_provider = learner.stats_embed

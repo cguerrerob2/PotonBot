@@ -21,6 +21,10 @@ PRICE_RE = re.compile(r"USD: `([\d.]+)`")
 TITLE_RE = re.compile(r"💊 \*\*(.+?) \[.*?\] - (.+?)/")
 
 
+# bump when the way an alert is measured changes: older cached results get re-evaluated
+EVAL_VERSION = 2
+
+
 def log(msg: str):
     _log("LEARN", msg)
 
@@ -132,10 +136,11 @@ class ScoreLearner:
                                          headers={"Accept": "application/json"}) as session:
             # unfinished tokens (< 24h) are re-checked every 2h until their result is final
             # alerts under 1h old are too fresh to judge
+            def stale(r):
+                return r.get("v") != EVAL_VERSION or (
+                    not r.get("final") and time.time() - r.get("checked", 0) > 2 * 3600)
             pending = [a for a in alerts.values()
-                       if time.time() - a["ts"] >= 3600
-                       and not self.cache.get(a["ca"], {}).get("final")
-                       and time.time() - self.cache.get(a["ca"], {}).get("checked", 0) > 2 * 3600]
+                       if time.time() - a["ts"] >= 3600 and stale(self.cache.get(a["ca"], {}))]
             if pending:
                 log(f"{len(alerts)} alerts in the last {self.window_days:g} days · "
                     f"{sum('peak' in r for r in self.cache.values())} evaluated · "
@@ -147,7 +152,7 @@ class ScoreLearner:
                 res = await self._evaluate(session, a)
                 done += 1
                 # no price data yet -> entry without "peak": skipped by the scoring, retried in 2h
-                self.cache[a["ca"]] = {**(res or {}), "ts": a["ts"], "traders": a["traders"],
+                self.cache[a["ca"]] = {**(res or {}), "v": EVAL_VERSION, "ts": a["ts"], "traders": a["traders"],
                                        "checked": time.time(), "symbol": a.get("symbol", ""), "url": a.get("url", "")}
         # keep traders up to date for cached tokens (re-alerts add traders), drop expired
         horizon = time.time() - self.window_days * 86400
@@ -224,6 +229,10 @@ class ScoreLearner:
             return res
         rows.sort()
         entry = a["entry"] or rows[0][1]
+        # cards used to show a lagging API price, often far below where the coin really traded:
+        # if it's under the low of the alert's own candle, judge from that candle's close instead
+        if entry < rows[0][3] * 0.95:
+            entry = rows[0][4]
         if not entry:
             return None
         peak = max(c[4] for c in rows) / entry  # best 5m close: a price you could actually sell at

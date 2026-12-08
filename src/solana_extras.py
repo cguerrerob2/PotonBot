@@ -44,11 +44,11 @@ async def get_top_holders(rpc_url: str, mint: str, exclude: set | None = None) -
                 _rpc(session, rpc_url, "getTokenSupply", [mint]),
                 _rpc(session, rpc_url, "getTokenLargestAccounts", [mint]),
             )
-        if not supply_res or not largest_res:
+        if not supply_res:
             return {}
         total = float((supply_res.get("value") or {}).get("uiAmountString") or 0)
-        if total <= 0:
-            return {}
+        if total <= 0 or not largest_res:
+            return {"supply": total} if total > 0 else {}
         accounts = largest_res.get("value") or []
         owners = {}
         if accounts:
@@ -70,7 +70,7 @@ async def get_top_holders(rpc_url: str, mint: str, exclude: set | None = None) -
                 continue
             if amt > 0:
                 holders.append((addr, amt / total * 100))
-        return summarize_holders(holders)
+        return {**summarize_holders(holders), "supply": total}
     except Exception as e:
         log("EXTRA", f"get_top_holders failed: {e}")
         return {}

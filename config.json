@@ -29,7 +29,11 @@
     "max_rpc_per_sec": 8,
     "max_tx_age_sec": 300,
     "catchup_on_reconnect": true,
-    "signatures_page": 100
+    "signatures_page": 100,
+    "min_spend_sol": 0.1,
+    "daily_rpc_budget": 30000,
+    "budget_top_score": 0.85,
+    "budget_top_pct": 95
   },
   "evm": {
     "enabled": true,

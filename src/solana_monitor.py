@@ -143,6 +143,15 @@ class SolanaMonitor:
         self.max_age = int(cfg.get("max_tx_age_sec", 300))
         self.catchup = bool(cfg.get("catchup_on_reconnect", True))
         self.sig_page = int(cfg.get("signatures_page", 100))
+        # Helius credits are capped (1M/month on our plan): only look up txs where the wallet's
+        # SOL balance DROPPED by at least this much (a SOL buy). Sells, incoming transfers, failed
+        # txs and fee-only txs never cost an RPC call.
+        self.min_spend = float(cfg.get("min_spend_sol", 0.1)) * 1e9
+        self.daily_budget = int(cfg.get("daily_rpc_budget", 30000))
+        self.budget_top_score = float(cfg.get("budget_top_score", 0.85))
+        self.budget_top_pct = float(cfg.get("budget_top_pct", 95)) / 100  # from here on: top wallets only
+        self._lamports = {}  # wallet -> last known SOL balance (lamports)
+        self._day, self._day_calls, self._budget_mode = "", 0, "ok"
         self.session: aiohttp.ClientSession | None = None
         self._rpc_lock = asyncio.Lock()
         self._last_rpc = 0.0
@@ -155,7 +164,7 @@ class SolanaMonitor:
         self._reset_stats()
 
     def _reset_stats(self):
-        self.stats = {"notifs": 0, "no_tx": 0, "tx_fetched": 0, "buys": 0,
+        self.stats = {"notifs": 0, "skipped": 0, "skipped_budget": 0, "no_tx": 0, "tx_fetched": 0, "buys": 0,
                       "rpc_calls": 0, "rate_limits": 0, "reconnects": 0}
         self.stats_start = time.time()
 
@@ -168,6 +177,7 @@ class SolanaMonitor:
             n = self.subs_per_conn
             chunks = [self.wallets[i:i + n] for i in range(0, len(self.wallets), n)]
             log(f"Realtime monitor: {len(self.wallets)} wallets over {len(chunks)} WebSocket(s) -> {self.ws_url.split('?')[0]}")
+            await self._load_balances()
             await asyncio.gather(
                 *(self._ws_loop(ws_session, i, c) for i, c in enumerate(chunks)),
                 self._housekeeping(),
@@ -186,6 +196,7 @@ class SolanaMonitor:
                     await asyncio.sleep(wait)
                 self._last_rpc = time.time()
             self.stats["rpc_calls"] += 1
+            self._count_call()
             try:
                 async with self.session.post(self.rpc_url, json=payload) as resp:
                     if resp.status == 429:
@@ -205,17 +216,53 @@ class SolanaMonitor:
                 delay = min(delay * 2, 20)
         return None
 
+    async def _load_balances(self):
+        for i in range(0, len(self.wallets), 100):
+            addrs = [w["address"] for w in self.wallets[i:i + 100]]
+            res = await self._rpc("getMultipleAccounts", [addrs, {"encoding": "base64", "commitment": "confirmed",
+                                                                  "dataSlice": {"offset": 0, "length": 0}}])
+            for addr, acc in zip(addrs, (res or {}).get("value") or []):
+                if acc:
+                    self._lamports[addr] = acc.get("lamports", 0)
+        log(f"Balances loaded for {len(self._lamports)} wallets "
+            f"(only SOL drops >= {self.min_spend / 1e9:g} SOL get looked up · budget {self.daily_budget:,} calls/day)")
+
+    def _count_call(self):
+        day = time.strftime("%Y-%m-%d", time.gmtime())
+        if day != self._day:
+            if self._day:
+                log(f"Helius usage {self._day}: {self._day_calls:,} calls (budget {self.daily_budget:,})")
+            self._day, self._day_calls = day, 0
+        self._day_calls += 1
+        mode = ("paused" if self._day_calls >= self.daily_budget
+                else "top" if self._day_calls >= self.budget_top_pct * self.daily_budget else "ok")
+        if mode != self._budget_mode:
+            self._budget_mode = mode
+            log({"ok": "Helius budget OK again: watching every wallet",
+                 "top": f"Helius budget {self.budget_top_pct:.0%} used ({self._day_calls:,}): only wallets with score >= "
+                        f"{self.budget_top_score:g} until 00:00 UTC",
+                 "paused": f"Helius daily budget reached ({self._day_calls:,}): lookups paused until 00:00 UTC"}[mode])
+
+    def _within_budget(self, addr: str) -> bool:
+        if time.strftime("%Y-%m-%d", time.gmtime()) != self._day:
+            return True  # new UTC day: _count_call resets the counter on the next call
+        if self._budget_mode == "paused":
+            return False
+        if self._budget_mode == "top":
+            return float(self.by_addr[addr].get("score", 0)) >= self.budget_top_score
+        return True
+
     async def _get_tx(self, sig: str):
         if sig in self._tx_cache:
             return self._tx_cache[sig]
         tx = None
         # Right after a 'confirmed' push the tx can still be missing on the RPC node: retry briefly
-        for attempt in range(4):
+        for attempt in range(3):
             tx = await self._rpc("getTransaction", [sig, {
                 "encoding": "jsonParsed", "maxSupportedTransactionVersion": 1, "commitment": "confirmed"}])
             if tx:
                 break
-            await asyncio.sleep(0.5 * (attempt + 1))
+            await asyncio.sleep(0.8 * (attempt + 1))
         self.stats["tx_fetched"] += 1
         if tx:
             self._tx_cache[sig] = tx
@@ -249,9 +296,18 @@ class SolanaMonitor:
                         if data.get("method") == "accountNotification":
                             params = data.get("params") or {}
                             addr = subs.get(params.get("subscription"))
-                            slot = ((params.get("result") or {}).get("context") or {}).get("slot") or 0
+                            result = params.get("result") or {}
+                            slot = (result.get("context") or {}).get("slot") or 0
                             if addr:
                                 self.stats["notifs"] += 1
+                                lamports = (result.get("value") or {}).get("lamports")
+                                prev = self._lamports.get(addr)
+                                if lamports is not None:
+                                    self._lamports[addr] = lamports
+                                # unknown previous balance -> look anyway; otherwise only real SOL spends
+                                if prev is not None and lamports is not None and prev - lamports < self.min_spend:
+                                    self.stats["skipped"] += 1
+                                    continue
                                 self._schedule_scan(addr, slot)
                             continue
                         req_id = data.get("id")
@@ -295,6 +351,9 @@ class SolanaMonitor:
     def _schedule_scan(self, addr: str, slot: int | None):
         """One scan per wallet at a time; pushes during a scan coalesce into one re-scan.
         slot=None means catch-up: take every successful tx newer than the last one seen."""
+        if not self._within_budget(addr):
+            self.stats["skipped_budget"] += 1
+            return
         if addr in self._scanning:
             self._rescan.setdefault(addr, set()).add(slot)
             return
@@ -404,6 +463,8 @@ class SolanaMonitor:
                 s = self.stats
                 per_day = int(s["rpc_calls"] / elapsed * 86400)
                 health = "OK" if s["rate_limits"] == 0 else f"RATE-LIMITED ({s['rate_limits']}x429)"
-                log(f"HEALTH 1h: {s['notifs']} pushes ({s['no_tx']} without own tx), {s['tx_fetched']} txs fetched, {s['buys']} buys | {s['rpc_calls']} RPC calls "
-                    f"(~{per_day:,}/day) | reconnects {s['reconnects']} | RPC {health}")
+                log(f"HEALTH 1h: {s['notifs']} pushes ({s['skipped']} no SOL spent, {s['skipped_budget']} over budget, "
+                    f"{s['no_tx']} without own tx), {s['tx_fetched']} txs fetched, {s['buys']} buys | "
+                    f"{s['rpc_calls']} RPC calls (~{per_day:,}/day) | today {self._day_calls:,}/{self.daily_budget:,} | "
+                    f"reconnects {s['reconnects']} | RPC {health}")
                 self._reset_stats()

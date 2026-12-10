@@ -54,6 +54,10 @@ def simulate(path: list, rules: PaperRules, final: bool) -> dict:
     for t, o, h, l, c in path:
         if t > rules.max_hold:
             break
+        if t < 0:
+            # the alert's own candle started before the alert: its high/low may be from before we
+            # could buy (a pre-alert pump would fake a TP / disable the time stop). Only its close counts.
+            o = h = l = c
         mark = c
         if not tp_done:
             if l <= rules.sl:
@@ -251,8 +255,7 @@ class PaperTrader:
         return [
             ("Old rules (3% every alert, hold)", PaperRules(old)),
             ("+ size by traders 1% / 3%", PaperRules({**old, "position_pct_3_traders": 1})),
-            ("+ time stop 15m", PaperRules({**old, "time_stop_minutes": 15})),
-            ("+ time stop 30m", PaperRules({**old, "time_stop_minutes": 30})),
+            ("+ time stop 20m", PaperRules({**old, "time_stop_minutes": 20})),
             ("+ size by trader score", PaperRules({**old, "score_sizing": True})),
             ("+ anti-rug filters", PaperRules({**old, "filters": cur_f})),
             ("★ Current config (all)", self.rules),

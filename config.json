@@ -62,7 +62,7 @@
     "take_profit_sell_pct": 75,
     "moonbag_trailing_pct": 50,
     "stop_loss_pct": 50,
-    "time_stop_minutes": 30,
+    "time_stop_minutes": 20,
     "time_stop_min_x": 1.2,
     "max_hold_hours": 24,
     "fee_pct": 1.5,
